@@ -350,8 +350,28 @@ e={toolName:"subagent_routed",input:{agent:"investigator",task:shortBrief}}; tc(
 chk(e.input.model==="breeze/claude-haiku-5-5","short investigator brief stays on Haiku (got "+e.input.model+")");
 e={toolName:"subagent_routed",input:{task:longBrief+" fix the typo"}}; tc(e);
 chk(e.input.model===lunaId,"long brief keeps LUNA through an auto-classified cheap role (got "+e.input.model+", agent "+e.input.agent+")");
+// An explicit non-Opus, non-1M Claude model is routed like no model at all (mirrors the
+// Claude hook): the long-text rule applies, and the caller id is kept as the fallback source.
 e={toolName:"subagent_routed",input:{agent:"investigator",model:"breeze/claude-haiku-5-5",task:longBrief}}; tc(e);
-chk(e.input.model==="breeze/claude-haiku-5-5","explicit Haiku model is respected over the long-text rule (got "+e.input.model+")");
+chk(e.input.model===lunaId,"explicit Claude Haiku is routed, so a long brief goes to LUNA (got "+e.input.model+")");
+chk(e.input.routerFallbackFromModel==="breeze/claude-haiku-5-5" && e.input.routerFallbackReason==="explicit-claude","overridden explicit Claude model is recorded (got "+e.input.routerFallbackFromModel+" / "+e.input.routerFallbackReason+")");
+e={toolName:"subagent_routed",input:{agent:"investigator",model:"breeze/claude-sonnet-5-5",task:"find where get_user is defined"}}; tc(e);
+chk(e.input.model==="breeze/claude-haiku-5-5","explicit Claude Sonnet on a cheap lookup routes to Haiku (got "+e.input.model+")");
+e={toolName:"subagent_routed",input:{agent:"investigator",model:"breeze/claude-haiku-5-5",task:"find where get_user is defined"}}; tc(e);
+chk(e.input.model==="breeze/claude-haiku-5-5" && e.input.routerFallback===false && e.input.routerFallbackReason===undefined,"explicit Claude model equal to the routed pick is not a fallback");
+// Kept as chosen: forceModel, a 1M Claude id, and any non-Claude model.
+e={toolName:"subagent_routed",input:{agent:"investigator",model:"breeze/claude-sonnet-5-5",forceModel:true,task:"find where get_user is defined"}}; tc(e);
+chk(e.input.model==="breeze/claude-sonnet-5-5","forceModel keeps an explicit Claude model (got "+e.input.model+")");
+e={toolName:"subagent_routed",input:{agent:"investigator",model:"breeze/claude-sonnet-5-5[1m]",task:"find where get_user is defined"}}; tc(e);
+chk(e.input.model==="breeze/claude-sonnet-5-5[1m]","an explicit 1M Claude id is kept (got "+e.input.model+")");
+e={toolName:"subagent_routed",input:{agent:"investigator",model:lunaId,task:"find where get_user is defined"}}; tc(e);
+chk(e.input.model===lunaId,"explicit non-Claude LUNA is kept (got "+e.input.model+")");
+// No candidate list (custom agent): the overridden id is dropped so the agent inherits.
+e={toolName:"subagent_routed",input:{agent:"custom-agent",model:"breeze/claude-sonnet-5-5",task:"run the custom workflow"}}; tc(e);
+chk(e.input.model===undefined,"overridden Claude model on a custom agent is dropped for inheritance (got "+e.input.model+")");
+// Internal callers keep their model: routeModelForAgent itself does not override.
+chk(mod.routeModelForAgent("investigator","breeze/claude-sonnet-5-5",new Map()).model==="breeze/claude-sonnet-5-5","routeModelForAgent keeps an internal caller Claude model");
+chk(mod.routableClaudeModel("breeze/claude-opus-5-5")===false && mod.routableClaudeModel("qgenie/anthropic::claude-5-5-haiku")===true && mod.routableClaudeModel("qgenie-openai/gpt-6-astra")===false,"routableClaudeModel: Opus and non-Claude kept, other Claude routed");
 e={toolName:"subagent_routed",input:{agent:"reviewer",task:longBrief+" review this for correctness"}}; tc(e);
 chk(e.input.model!==lunaId,"long review brief never routes to LUNA (got "+e.input.model+")");
 // An already-injected return contract is router-owned text, not brief length: a short brief
@@ -548,8 +568,8 @@ const kept=(input,want,msg)=>{ const ev={toolName:"subagent_routed",input}; tc(e
 kept({task:"list the callers and give me path:line for each"},
      "list the callers and give me path:line for each",
      "a caller-supplied path:line contract is not competed with");
-// A caller who named the agent made a deliberate choice: no injection, same restraint
-// as the full passthrough the Claude hook gives an explicit model.
+// A caller who named the agent made a deliberate choice: no injection. (The Claude
+// hook no longer has an explicit-model passthrough; only the named agent is kept here.)
 kept({agent:"reviewer",task:"review the quota helper"},"review the quota helper",
      "explicit agent -> no contract injected");
 // ...and the named agent is not second-guessed either: the caller chose the role, so

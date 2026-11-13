@@ -30,8 +30,9 @@
  * returns an error to the main model, whose natural retry then re-routes here
  * around the cooled-down model.
  *
- * Explicit caller-set agents are always respected. Explicit models are budgeted and
- * rerouted around cooldown unless `forceModel` is true. Ranking weights are from
+ * Explicit caller-set agents are always respected. An explicit Claude model other than
+ * Opus or a 1M id is routed as if absent (see routableClaudeModel); other explicit
+ * models are budgeted and rerouted around cooldown. `forceModel` keeps any model. Ranking weights are from
  * aicp.qualcomm.com/models (intelligence index II + price multiplier vs GPT-6 Astra);
  * the cheap tier uses QGenie Claude Haiku 5.5 as its primary model.
  */
@@ -644,13 +645,36 @@ function pickFromList(list: string[] | undefined, cooling: CooldownMap): string 
 	return selectFromList(list, cooling)?.model;
 }
 
+type BaseFallbackReason = "cooldown" | "budget" | "budget+cooldown";
+
 export interface ModelRouteDecision {
 	model?: string;
+	/** The caller's explicit model was overridden (see routableClaudeModel); never forward it. */
+	dropRequestedModel?: boolean;
 	fallback: boolean;
 	fallbackFromModel?: string;
-	fallbackReason?: "cooldown" | "budget" | "budget+cooldown";
+	fallbackReason?: BaseFallbackReason | "explicit-claude" | `explicit-claude+${BaseFallbackReason}`;
 	cooldownUntil?: number;
 	blockedReason?: string;
+}
+
+// Every subagent_routed dispatch is routed, an explicit Claude `model` included
+// (mirrors claude/subagent-model-router.py). Claude has no long-context price tier,
+// and callers passing a Claude id by habit skipped the router's choice. Kept as the
+// caller chose: Opus (its own confirmation gate), a 1M Claude id (the explicit 1M case
+// in AGENTS.md), any non-Claude model (LUNA for long text, GPT, DeepSeek), and anything
+// with forceModel. Applied only in decideRoute, i.e. to the caller's input: internal
+// callers of routeModelForAgent (bg_delegate's planner inheriting the current model,
+// execution-time revalidation of an approved planner pick) keep their model.
+const ONE_M_MODEL = /(?:\[1m\]|:1m\b|-1m\b)/i;
+export function routableClaudeModel(model: unknown, forceModel = false): model is string {
+	return (
+		!forceModel &&
+		typeof model === "string" &&
+		/claude/i.test(model) &&
+		!isOpusModel(model) &&
+		!ONE_M_MODEL.test(model)
+	);
 }
 
 /** Resolve explicit or automatic model selection against current health. */
@@ -814,6 +838,7 @@ export interface SubagentRouteDecision {
 	fallbackReason?: string;
 	cooldownUntil?: number;
 	blockedReason?: string;
+	dropRequestedModel?: boolean;
 }
 
 /** Decide a route without mutating the caller's tool input. */
@@ -852,18 +877,30 @@ export function decideRoute(item: any, cooling: CooldownMap): SubagentRouteDecis
 
 	// Long-text rule: a cheap-tier brief over LONG_TEXT_WORDS goes to LUNA when the caller
 	// pinned no model. Measured before the return contract is appended below.
+	const overridden = routableClaudeModel(item.model, item.forceModel === true)
+		? item.model
+		: undefined;
+	const pinned = !overridden && typeof item.model === "string" ? item.model : undefined;
 	const longCheap =
 		item.forceModel !== true &&
-		(typeof item.model !== "string" || !item.model.trim()) &&
+		(pinned === undefined || !pinned.trim()) &&
 		CHEAP_ROUTE_AGENTS.has(agent) &&
 		typeof item.task === "string" &&
 		briefWords(item.task) > LONG_TEXT_WORDS;
 	const modelDecision = routeModelForAgent(
 		typeof agent === "string" ? agent : undefined,
-		longCheap ? LUNA_MODEL : typeof item.model === "string" ? item.model : undefined,
+		longCheap ? LUNA_MODEL : pinned,
 		cooling,
 		item.forceModel === true,
 	);
+	if (overridden && modelDecision.model !== overridden) {
+		modelDecision.fallback = true;
+		modelDecision.fallbackFromModel = overridden;
+		// routeModelForAgent was given no Claude pin here, so its reason is a base one.
+		const base = modelDecision.fallbackReason as BaseFallbackReason | undefined;
+		modelDecision.fallbackReason = base ? `explicit-claude+${base}` : "explicit-claude";
+	}
+	if (overridden) modelDecision.dropRequestedModel = true;
 	const model = modelDecision.model;
 	let task = typeof item.task === "string" ? item.task : undefined;
 	if (task !== undefined) {
@@ -884,6 +921,7 @@ export function decideRoute(item: any, cooling: CooldownMap): SubagentRouteDecis
 		fallbackReason: modelDecision.fallbackReason,
 		cooldownUntil: modelDecision.cooldownUntil,
 		blockedReason: modelDecision.blockedReason,
+		dropRequestedModel: modelDecision.dropRequestedModel,
 	};
 }
 
@@ -899,7 +937,7 @@ export function applyRouteDecision(item: any, decision: SubagentRouteDecision): 
 
 	if (decision.agentRouted && decision.agent) item.agent = decision.agent;
 	if (decision.model) item.model = decision.model;
-	else if (decision.blockedReason) delete item.model;
+	else if (decision.blockedReason || decision.dropRequestedModel) delete item.model;
 	item.contextBudget = decision.contextBudget;
 	item.routerFallback = decision.fallback;
 	if (decision.fallbackFromModel) item.routerFallbackFromModel = decision.fallbackFromModel;
