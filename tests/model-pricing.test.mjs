@@ -2,20 +2,31 @@ import assert from "node:assert/strict";
 import { estimateModelCost, estimateRequestCost, pricingForModel } from "../extensions/model-pricing.ts";
 import { contextBudgetForModel } from "../extensions/context-budget.ts";
 
-// Gateway route: flat $1/$5 with no 100K break (verified on provider-reported cost).
+// Gateway route: list price with the 100K break, plus the measured breeze surcharge
+// ($0.50/M on cached tokens and $0.00025 per request; see model-pricing.ts).
 const HAIKU = "breeze/claude-haiku-5-5";
 // Anthropic direct: $0.10/$0.50 up to 100K, $0.50/$2.50 over.
 const HAIKU_DIRECT = "anthropic/claude-haiku-5-5";
 const OPUS = "breeze/claude-opus-5-5";
 const near = (actual, want, msg) => assert.ok(Math.abs(actual - want) < 1e-9, `${msg}: got ${actual}, want ${want}`);
 
-// --- Gateway Haiku 5.5 is flat: no prompt-size break on the breeze route ---
-// Provider-reported cost on every breeze turn implies $1 input / $5 output / $0.10 cache read /
-// $1.25 cache write, regardless of prompt size. A 300K prompt must not be billed at a break.
-near(estimateRequestCost(HAIKU, { input: 300_000 }), 0.3, "gateway haiku has no break at 300K");
-near(estimateRequestCost(HAIKU, { input: 100_000, output: 1_000_000 }), 0.1 + 5, "gateway haiku flat at 100K");
-near(estimateRequestCost(HAIKU, { input: 100_001, output: 1_000_000 }), (1 * 100_001) / 1e6 + 5, "gateway haiku flat past 100K");
-near(estimateRequestCost(HAIKU, { cacheWrite: 1_000_000 }), 1.25, "gateway haiku cache write is $1.25/M");
+// --- Gateway Haiku 5.5: list rates and the 100K break, plus the measured surcharge ---
+// Probes: the gateway's `original` equals list, and it adds $0.50/M on cached tokens and a flat
+// $0.00025 per request. Uncached input and output carry no surcharge.
+const FEE = 0.00025;
+near(estimateRequestCost(HAIKU, { input: 100_000, output: 1_000_000 }), 0.01 + 0.5 + FEE, "gateway haiku at 100K: list, no break");
+near(
+  estimateRequestCost(HAIKU, { input: 100_001, output: 1_000_000 }),
+  (0.5 * 100_001) / 1e6 + 2.5 + FEE,
+  "gateway haiku over 100K breaks to the list over-rate",
+);
+near(estimateRequestCost(HAIKU, { cacheRead: 50_000 }), (0.51 * 50_000) / 1e6 + FEE, "gateway cache read is list $0.01/M + $0.50/M");
+near(
+  estimateRequestCost(HAIKU, { cacheWrite: 150_000 }),
+  (1.125 * 150_000) / 1e6 + FEE,
+  "gateway cache write over 100K is list $0.625/M + $0.50/M",
+);
+near(estimateRequestCost(HAIKU, { input: 4, cacheRead: 50_000 }), (0.1 * 4 + 0.51 * 50_000) / 1e6 + FEE, "uncached input stays at list while cached tokens carry the surcharge");
 
 // --- Anthropic direct Haiku 5.5 keeps the official prompt-size break ---
 near(estimateRequestCost(HAIKU_DIRECT, { input: 100_000, output: 1_000_000 }), 0.01 + 0.5, "direct haiku at 100K is flat");
@@ -27,7 +38,8 @@ near(
   "direct cache read counts toward the prompt size",
 );
 // Opus publishes no break, so a 300K prompt stays on the flat rate.
-near(estimateRequestCost(OPUS, { input: 300_000 }), 1.2, "opus has no break");
+near(estimateRequestCost(OPUS, { input: 300_000 }), 1.2 + 0.00025, "opus has no break (plus the gateway per-request fee)");
+near(estimateRequestCost(OPUS, { cacheWrite: 20_000 }), (5.5 * 20_000) / 1e6 + 0.00025, "gateway opus cache write is list $5/M + $0.50/M");
 assert.equal(estimateRequestCost("no-such-model", { input: 1 }), undefined, "unknown model is undefined");
 
 // The break is per request. A turn-by-turn sum must differ from the accumulated total,
@@ -50,9 +62,9 @@ const turns = [{ input: 90_000 }, { input: 90_000 }, { input: 150_000 }];
 const perTurn = turns.reduce((sum, t) => sum + estimateRequestCost(HAIKU_DIRECT, t), 0);
 const accumulated = estimateModelCost(HAIKU_DIRECT, { input: 330_000 });
 assert.ok(perTurn > accumulated, `per-turn ${perTurn} should exceed flat accumulated ${accumulated}`);
-// On the flat gateway route the per-turn sum equals the accumulated total.
+// The gateway route breaks per request like the direct one, and it also pays the per-request fee.
 const gwTurns = turns.reduce((sum, t) => sum + estimateRequestCost(HAIKU, t), 0);
-near(gwTurns, estimateModelCost(HAIKU, { input: 330_000 }), "gateway per-turn sum equals accumulated (flat)");
+near(gwTurns, perTurn + turns.length * 0.00025, "gateway per-turn sum = direct per-turn sum + one fee per request");
 
 // --- 100K default subagent window -------------------------------------------------
 const budget = contextBudgetForModel("ordinary");
@@ -64,7 +76,7 @@ assert.equal(budget.compactThreshold, 160_000, "compaction at 80% of the 200K wi
 // unpriced by design). Price drift between the table and models.json fails here.
 const SNAPSHOT = [
   ["breeze", "claude-haiku-4-5-20251001", 1, 5],
-  ["breeze", "claude-haiku-5-5", 1, 5],
+  ["breeze", "claude-haiku-5-5", 0.1, 0.5],
   ["breeze", "claude-opus-4-1-20250805", 15, 75],
   ["breeze", "claude-opus-4-5-20251101", 5, 25],
   ["breeze", "claude-opus-4-6", 5, 25],

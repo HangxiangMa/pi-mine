@@ -10,6 +10,12 @@ export interface ModelPricing {
 	 */
 	breakTokens?: number;
 	over?: Omit<ModelPricing, "breakTokens" | "over">;
+	/**
+	 * Flat USD charged once per request, on top of the token cost. Only the per-request
+	 * estimate (`estimateRequestCost`) can apply it: a request count is not known to the
+	 * accumulated `estimateModelCost`, which therefore leaves it out.
+	 */
+	perRequest?: number;
 }
 
 const PRICES: Record<string, ModelPricing> = {
@@ -65,13 +71,43 @@ function modelId(modelRef: string): string {
 
 /**
  * Route-specific prices, keyed by the full `provider/id` reference. These win over the
- * bundled catalog because the same model id can be billed differently per route: the
- * Breeze gateway bills Haiku 5.5 flat at $1/$5 (verified against provider-reported cost
- * on every breeze turn, no 100K break), while Anthropic direct bills $0.10/$0.50 with a
- * break. Keep this in sync with models.json for the gateway provider.
+ * bundled catalog because the same model id can be billed differently per route.
+ *
+ * Breeze gateway, measured with claude/scripts/cc-tokens/probe.py (Haiku 5.5 and Opus 5.5,
+ * six probes, 20K to 150K prompts). The gateway's own `original` matched Anthropic list
+ * exactly, including the 100K break. On top of that it bills:
+ *   - $0.50/M on every cached prompt token (cache write and cache read alike), and
+ *   - a flat $0.00025 per request.
+ * Uncached input and output carry no surcharge. So a breeze route = list rate + the
+ * surcharge on the cached rows, and the break follows the list rule. Sonnet 5.5 and every
+ * QGenie route are NOT measured: Sonnet 5.5 on breeze is priced at list here until probed.
+ * Keep the breeze rows in sync with models.json (its cost fields hold the base tier only).
  */
+const GATEWAY_CACHED_SURCHARGE = 0.5;
+const GATEWAY_PER_REQUEST = 0.00025;
 const ROUTE_PRICES: Record<string, ModelPricing> = {
-	"breeze/claude-haiku-5-5": { input: 1, output: 5, cacheRead: 0.1, cacheWrite: 1.25 },
+	"breeze/claude-haiku-5-5": {
+		input: 0.1,
+		output: 0.5,
+		cacheRead: 0.01 + GATEWAY_CACHED_SURCHARGE,
+		cacheWrite: 0.125 + GATEWAY_CACHED_SURCHARGE,
+		perRequest: GATEWAY_PER_REQUEST,
+		breakTokens: 100_000,
+		over: {
+			input: 0.5,
+			output: 2.5,
+			cacheRead: 0.05 + GATEWAY_CACHED_SURCHARGE,
+			cacheWrite: 0.625 + GATEWAY_CACHED_SURCHARGE,
+		},
+	},
+	"breeze/claude-opus-5-5": {
+		input: 4,
+		output: 20,
+		cacheRead: 0.2 + GATEWAY_CACHED_SURCHARGE,
+		cacheWrite: 5 + GATEWAY_CACHED_SURCHARGE,
+		perRequest: GATEWAY_PER_REQUEST,
+	},
+	// Unmeasured on the gateway, left as they were. The surcharge may apply here too.
 	// The gateway bills these at its own rate, not the QGenie rate the ALIASES map to.
 	"breeze/claude-opus-5": { input: 5, output: 25 },
 	"breeze/claude-sonnet-5": { input: 2, output: 10 },
@@ -129,7 +165,9 @@ export function estimateRequestCost(
 		(tokens.output ?? 0) * pricing.output +
 		(tokens.cacheRead ?? 0) * (pricing.cacheRead ?? pricing.input) +
 		(tokens.cacheWrite ?? 0) * (pricing.cacheWrite ?? pricing.input);
-	return Number.isFinite(value) && value > 0 ? value / 1_000_000 : undefined;
+	return Number.isFinite(value) && value > 0
+		? value / 1_000_000 + (pricing.perRequest ?? 0)
+		: undefined;
 }
 
 export function estimateModelCost(
