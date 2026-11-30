@@ -79,7 +79,7 @@ export function getRoutedCallItems(toolCallId: string): RoutedCallItem[] | undef
 // model ALIAS, which sets only a price, while this router injects an AGENT NAME, which
 // also sets the TOOLSET, so handing a write-needing dispatch a read-only agent is a
 // functional failure here and a rounding error there. They are marked "pi-only
-// divergence" at rungs 2, 4 and 5 below, and listed together under "WHERE THIS ROUTER
+// divergence" at rungs 7b, 9 and 10 of routeTask() below, and listed together under "WHERE THIS ROUTER
 // AND pi's DELIBERATELY DIVERGE" in the Python file. The fourth: this router computes
 // no `contract` / `raw_words` / `*_hits` signal, because it has no decision log to
 // calibrate from and nothing else reads them.
@@ -93,8 +93,12 @@ const BREADTH =
 // read as scope, always in the expensive direction.
 const DEPTH =
 	/\b(why|how|explain|root[- ]?cause|rationale|trace|invariant|because|reason\s+about|implication)\b/i;
+// Changes code or document text. Base and -ing forms only: the -ed and -s forms name a fact
+// about the subject on a research brief ("fixed header fields", "the page was updated"),
+// not an order to change it. The -ing forms stay because wording edits are written as
+// gerunds ("Removing the parentheses"). `write` is base-only ("writing rules" is a noun).
 const MUTATE =
-	/\b(edit|write|add|remove|delete|change|implement|fix|patch|refactor|rename|migrat\w+|port|rewrite)\b/i;
+	/\b(?:edit(?:ing)?|write|add(?:ing)?|remov(?:e|ing)|delet(?:e|ing)|chang(?:e|ing)|implement(?:ing)?|fix(?:ing)?|patch(?:ing)?|refactor(?:ing)?|renam(?:e|ing)|port(?:ing)?|rewrit(?:e|ing)|migrat\w+|mov(?:e|ing)|shorten(?:ing)?|tighten(?:ing)?|reword(?:ing)?|updat(?:e|ing)|replac(?:e|ing)|modif(?:y|ying)|alter(?:ing)?|insert(?:ing)?|trim(?:ming)?|(?:re)?draw(?:ing)?)\b/i;
 // ...and the briefs that say the opposite. A read-only brief spends most of its words
 // on mutation verbs precisely BECAUSE it is forbidding them, so matching MUTATE
 // without reading the negation inverts the signal on exactly the dispatches that were
@@ -116,10 +120,11 @@ const MUTATE =
 // another keeps the ask. Branch-by-branch reasoning (bare `no` is not a negator; one
 // stemmed verb list for every branch; the "I apply" branch swallows its object) lives
 // in the Python READ_ONLY comment.
-const RO_VERB = String.raw`(?:edit\w*|writ\w+|modif\w+|chang\w+|alter\w*|fix\w*|patch\w*|touch\w*|mutat\w+|creat\w+|delet\w+|remov\w+|rewrit\w+|refactor\w*|appl\w+)`;
+const RO_VERB = String.raw`(?:edit\w*|writ\w+|modif\w+|chang\w+|alter\w*|fix\w*|patch\w*|touch\w*|mutat\w+|creat\w+|delet\w+|remov\w+|rewrit\w+|refactor\w*|appl\w+|shorten\w*|tighten\w*|reword\w*|updat\w*|replac\w*|renam\w*|insert\w*|implement\w*|mov(?:e|es|ed|ing)\b)`;
 const RO_NEG = String.raw`(?:do\s*n[o']?t|does\s+not|did\s+not|must\s+not|should\s+not|shall\s+not|will\s+not|won'?t|cannot|can\s*not|may\s+not|never|avoid|refrain\s+from|without)`;
 const RO_SRC =
-	String.raw`\b${RO_NEG}\s+(?:\w+\s+){0,2}${RO_VERB}\b` +
+	// The gap takes a comma list as well as plain words: "do not send, reply, move or flag".
+		String.raw`\b${RO_NEG}\s+(?:[\w,]+\s+){0,2}${RO_VERB}\b` +
 	String.raw`|\bno\s+(?:more\s+|further\s+|new\s+)?${RO_VERB}\b` +
 	String.raw`|\bnothing\s+(?:\w+\s+){0,3}${RO_VERB}\b` +
 	String.raw`|\b(?:report|observation|analysis|investigation|inspection|audit|review|diagnos\w+|read)\s+(?:\w+\s+){0,2}only\b` +
@@ -133,12 +138,25 @@ const READ_ONLY_ALL = new RegExp(RO_SRC, "gi");
 
 // The output is checkable WITHOUT judgment — this is what makes a cheap tier safe.
 const VERIFIABLE =
-	/\b(grep|locate|list|enumerate|count|inventory|dedupe|collate|tally|glob|find|search|look\s+up|where|which|what\s+calls|file\s+names?)\b/i;
+	/\b(grep|locate|list|enumerate|count|inventory|dedupe|collate|tally|glob|collect|find|search|look\s+up|where|which|what\s+calls|file\s+names?)\b/i;
 // Mechanical edit vocabulary: bounded no matter how many files it spans. Keeps a
 // broad-but-mechanical sweep out of the heavy tier; never earns a demotion alone.
 const TRIVIAL =
 	/\b(typo|whitespace|re-?indent|reformat|formatting|comment|one[- ]?line|single[- ]?line|small\s+(edit|fix|change|tweak)|tweak|bump|lint)\b/i;
-const REVIEW = /\b(review|audit|critique|code[- ]?review|correctness|vulnerab\w+)\b/i;
+// A word inside a file name is not a request for review: `v5-review.md`, `review-android`
+// and `review.md` name a document (see FILE_SAFE_L/FILE_SAFE_R).
+const REVIEW =
+	/(?<![\w./-])(review|audit|critique|code[- ]?review|correctness|vulnerab\w+)(?![/\w-]|\.\w)/i;
+// A remote service is named: the answer comes back from an MCP server, not this repo.
+// A path carrying a server name is read locally, so `/`, a word char or `.word` next to it
+// disqualifies the match.
+const MCP_CALL =
+	/\bmcp__\w+|(?<![\w/-])(?:ip[_ -]?cat(?:alog)?s?|atlassian(?:[_-]rovo)?|confluence|qgenie[_-]chat)(?![\w/-]|\.\w)/i;
+// Batch wording edits to documents: mechanical per sentence, checkable by a lint.
+const DOC_EDIT =
+	/\b(markdown|\.md|docs?|documents?|guide|spec|readme|wording|sentences?|paragraphs?|parenthes[ei]s|punctuation|typos?|table\s+cells?)\b/i;
+const DRAW =
+	/\b(draw\w*|diagram\w*|figures?|svg|charts?|plots?|graphs?|mermaid|pictures?|illustrat\w*|icons?|layouts?|wireframes?|mockups?)\b/i;
 const ARCH =
 	/\b(architect\w*|re-?architect|redesign|design\s+(a|an|the)\s|root[- ]?cause|migration\s+(plan|strategy)|trade[- ]?offs?|race\s+condition|deadlock|concurren\w+)\b/i;
 // An explicitly stated planning / investigation / information-gathering ask. This one
@@ -172,6 +190,54 @@ const T_FILE = String.raw`\b[\w./-]+\.(?:py|sh|ps1|ts|tsx|js|jsx|c|h|cc|cpp|hpp|
 const T_IDENT = String.raw`\b[a-z_][a-z0-9_]*_[a-z0-9_]+\b|\b[A-Z][A-Z0-9]{2,}(?:_[A-Z0-9]+)+\b`;
 const FILE_TARGET = new RegExp(T_FILE, "g");
 const TARGET = new RegExp(`${T_FILE}|${T_IDENT}`, "g");
+
+// ---- roles (mirror of the claude router's "roles" block) -------------------------------
+// A tier follows the ROLE a dispatch plays. Executing a spec that exists and gathering
+// facts with a checkable output need no judgment (cheap); deciding what a figure shows or
+// which parts a document has, once, is the structure/outline role (mid). FILE_SAFE_* keep a
+// word inside a file name (design.md, v5-review.md) from counting as the word.
+const FILE_SAFE_L = String.raw`(?<![\w./-])`;
+const FILE_SAFE_R = String.raw`(?![/\w-]|\.\w)`;
+// Explicit word forms, not \w* stems: a stem also swallows identifiers (render_backend).
+const DRAW_VERB = new RegExp(
+	FILE_SAFE_L +
+		String.raw`(?:(?:re)?draw(?:s|n|ing)?|illustrat(?:e|es|ed|ing)|sketch(?:es|ed|ing)?|mock(?:s|ed|ing)?\s+up|wireframes?|mockups?)` +
+		FILE_SAFE_R,
+	"i",
+);
+const FIGURE_OBJ = new RegExp(
+	FILE_SAFE_L +
+		String.raw`(?:figures?|diagrams?|svgs?|charts?|plots?|graphs?|mermaid|pictures?|icons?)` +
+		FILE_SAFE_R,
+	"i",
+);
+// A figure's structure is being decided: which parts, what it shows, how they group.
+const STRUCTURE_DRAW = new RegExp(
+	FILE_SAFE_L +
+		String.raw`(?:decid\w*|choos\w*|propos\w*|structur\w*|hierarch\w*|design(?:s|ed|ing)?\s+(?:an?|the|this|these|how|what|which|it|them)\b|narrative|emphasi[sz]\w*|redesign\w*|trade-?offs?|which\s+(?:nodes?|parts?|components?|blocks?|boxes|layers?|flows?|steps?|fields?|groups?)|what\s+(?:to\s+)?(?:show|cover|include)\w*)` +
+		FILE_SAFE_R,
+	"i",
+);
+// A document is being written: draft, write, compose (not rewrite, which is wording).
+const WRITE = new RegExp(FILE_SAFE_L + String.raw`(?:write|draft|compose)` + FILE_SAFE_R, "i");
+// Someone has to own the outline or the scope of the document.
+const OUTLINE_OWNER = new RegExp(
+	FILE_SAFE_L +
+		String.raw`(?:(?:draft|write|produce|propose|decide|choose|plan|sketch)\s+(?:an?\s+|the\s+)?(?:outline|scope|structure|table\s+of\s+contents)|outline\s+(?:the|this|it)|scope\s+(?:the|this|it)|what\s+(?:to\s+)?(?:cover|include|scope)|decide\s+(?:on\s+)?(?:the\s+)?(?:scope|structure|sections?|outline|order)|which\s+(?:sections?|headings?))` +
+		FILE_SAFE_R,
+	"i",
+);
+// The outline is already given, so the writer follows it.
+const OUTLINE_GIVEN = new RegExp(
+	FILE_SAFE_L +
+		String.raw`(?:(?:following|per|according\s+to|from|using|against|to\s+match)\s+(?:the\s+|this\s+|these\s+|above\s+)?(?:outline|spec|structure|sections?|plan|headings?)|outline\s*:)` +
+		FILE_SAFE_R,
+	"i",
+);
+const NUMBERED_LINE = /^\s*\d+[.)]\s+/gm; // global: used only with .match(), never .test()
+// Word bound for the collection rung: multi-file collection is cheap at any file count;
+// this bounds only the length of the brief itself.
+const COLLECT_WORDS = 400;
 
 const CHEAP_WORDS = 25; // the cheap tier only for genuinely small dispatches
 const ARCH_WORDS = 25; // ...and "architecture" only when the brief is substantial
@@ -265,25 +331,41 @@ export interface RouteSignals {
 	verifiable: boolean;
 	trivial: boolean;
 	review: boolean;
+	mcp: boolean;
 	arch: boolean;
+	docEdit: boolean;
+	draw: boolean;
 	targets: number;
 	files: number;
 }
 
 export type RouteCertainty = "high" | "medium" | "low";
 
+/** The role a dispatch plays; the same vocabulary as signals["role"] in the Claude router. */
+type RouteRole =
+	| "review"
+	| "draw-structure"
+	| "mcp-collect"
+	| "draw-execute"
+	| "draw-collect"
+	| "draw-ambiguous"
+	| "write-execute"
+	| "write-outline"
+	| "wording-execute"
+	| "collect"
+	| "judgment"
+	| "default";
+
 export interface RouteEvidence {
 	agent: string;
 	effectiveAgent?: string;
 	fallbackReason?: "low-certainty";
 	rule:
-		| "review"
-		| "cheap-verifiable"
+		| RouteRole
+		// pi-only rungs (no Claude analog): see the "pi-only divergence" markers in routeTask().
 		| "cheap-trivial"
-		| "heavy"
 		| "investigate"
-		| "read-only"
-		| "default";
+		| "read-only";
 	certainty: RouteCertainty;
 	signals: RouteSignals;
 }
@@ -298,133 +380,134 @@ function signals(text: string): RouteSignals {
 	// their presence, so a brief that forbids one thing and asks for another keeps the
 	// ask — and keeps its write-capable agent. See READ_ONLY.
 	const unforbidden = t.replace(READ_ONLY_ALL, " ");
+	const mutate = MUTATE.test(unforbidden);
 	return {
 		words: t.split(/\s+/).filter(Boolean).length,
 		breadth: BREADTH.test(t),
 		depth: DEPTH.test(t),
-		mutate: MUTATE.test(unforbidden),
+		mutate,
 		readOnly: READ_ONLY.test(t),
 		verifiable: VERIFIABLE.test(t),
 		trivial: TRIVIAL.test(t),
 		review: REVIEW.test(t),
+		mcp: MCP_CALL.test(t),
 		arch: ARCH.test(t),
+		docEdit: mutate && DOC_EDIT.test(t),
+		draw: DRAW.test(t),
 		targets: uniq.size,
 		files: files.size,
 	};
 }
 
-function classify(text: string): string {
-	const t = (text || "").trim();
-	const s = signals(t);
+interface RoutedTask {
+	agent: string;
+	role: RouteRole | "cheap-trivial" | "investigate" | "read-only";
+	s: RouteSignals;
+}
 
-	// 1) Review is never cheap; unbounded or multi-FILE review is a cross-file
-	//    coherence question. First, so no later rule can talk a review down.
-	if (s.review) return s.breadth || s.files >= 3 ? "deep-reviewer" : "reviewer";
+// Role -> agent. The Claude router returns a tier alias; pi must return an AGENT, which
+// also fixes the TOOLSET (see the divergence list in the Python docstring). So:
+//   review                      -> reviewer / deep-reviewer
+//   executor that edits         -> editor (<= 2 files, no breadth; its frontmatter refuses
+//                                  3+ files) else coder; both cheap-chain, edit+write
+//   collector (read-only)       -> investigator (cheap-chain, no edit/write; unbounded files)
+//   structure / outline (mid)   -> coder (the existing mid default; edit+write)
+//   judgment (heavy)            -> deep-coder if it mutates, else planner
+// A brief that forbids mutation and asks for nothing after the cut (`readOnly && !mutate`)
+// gets investigator in place of any write-capable agent (divergence 1).
+function routeTask(text: string): RoutedTask {
+	const raw = text || "";
+	const s = signals(raw);
+	const t = taskText(raw);
+	const readOnlyAsk = s.readOnly && !s.mutate;
+	const execAgent = readOnlyAsk ? "investigator" : s.breadth || s.files > 2 ? "coder" : "editor";
+	const midAgent = readOnlyAsk ? "investigator" : "coder";
+	const to = (agent: string, role: RoutedTask["role"]): RoutedTask => ({ agent, role, s });
 
-	// 2) Cheap, two ways in. Retrieval whose output is mechanically checkable, and a
-	//    bounded mechanical edit. `targets <= 1` bounds the retrieval (each named
-	//    identifier is another lookup to get right), `files <= 2` bounds the edit —
-	//    `editor`'s own frontmatter refuses 3+ FILE scope, so that bound comes from the
-	//    agent rather than from the phrasing.
-	//
-	//    pi-only divergence (2 of 4): the Claude hook has no trivial->cheap path at all.
-	//    Its analog is CHEAP_AGENTS, which keys on the agent the CALLER already chose,
-	//    because that hook cannot swap the agent — only price it. A trivial edit sent to
-	//    `general-purpose` would get haiku with no declared scope bound to protect it,
-	//    which is the expensive failure mode it measured (haiku-dominant tasks cost 47%
-	//    MORE than sonnet-dominant ones once they had to be redone). Here the cheap tier
-	//    IS an agent that refuses to let the job grow, so the same trade comes out the
-	//    other way: `fix the typo in parse_args` -> `editor` here, sonnet there.
-	if (s.verifiable && !s.depth && !s.mutate && s.targets <= 1 && s.words <= CHEAP_WORDS)
-		return "editor";
-	if (s.trivial && !s.breadth && s.files <= 2 && s.words <= CHEAP_WORDS) return "editor";
+	// 1) Review is never cheap. Sonnet is the floor; an unbounded or multi-file review goes
+	//    to the deep reviewer. First, so no later rule can talk a review down.
+	if (s.review) return to(s.breadth || s.files >= 3 ? "deep-reviewer" : "reviewer", "review");
 
-	// 3) Heavy for judgment at scale: unbounded explanation, several named FILES
-	//    changed, an unbounded non-mechanical change, or stated architecture work that
-	//    is either unbounded or briefed at length. Mutating heavy work goes to
-	//    deep-coder, read-only heavy work to planner.
-	//
-	//    `files >= 3`, not `targets >= 3`: "several named files" has to mean files, and
-	//    counting identifiers sent single-file edits to opus — `rename render_backend to
-	//    render_target in install.sh`, `fix parse_args in ccx.sh so MAX_RETRIES is
-	//    honored`, `edit install.sh so the symlink step uses do_link instead of
-	//    copy_file` all drew `deep-coder`; they are `coder` work.
+	// 2) Drawing. A structure decision is made once, by the mid tier. Executing a drawn spec,
+	//    or gathering the facts a figure needs, is cheap at any breadth. A figure noun alone
+	//    (no drawing verb, no change, no structure) is not drawing; it falls through.
+	const drawing =
+		DRAW_VERB.test(t) || (FIGURE_OBJ.test(t) && (s.mutate || STRUCTURE_DRAW.test(t)));
+	if (drawing) {
+		if (s.arch || s.depth || STRUCTURE_DRAW.test(t)) return to(midAgent, "draw-structure");
+		if (s.mcp && !s.mutate) return to("investigator", "mcp-collect");
+		if (s.mutate) return to(execAgent, "draw-execute");
+		if (s.verifiable) return to("investigator", "draw-collect");
+		return to(midAgent, "draw-ambiguous");
+	}
+
+	// 3) Writing. The outline and scope owner is the mid tier, once. A document that follows
+	//    an outline that already exists (a spec, or a numbered list) is cheap. Judgment words
+	//    (depth, architecture) keep the rungs below.
+	if (WRITE.test(t) && !(s.depth || s.arch)) {
+		const given = (t.match(NUMBERED_LINE) ?? []).length >= 3 || OUTLINE_GIVEN.test(t);
+		if (given && !OUTLINE_OWNER.test(t)) return to(execAgent, "write-execute");
+		return to(midAgent, "write-outline");
+	}
+
+	// 4) Batch wording edits to documents, whatever the file count. Design keeps its own tier.
+	if (s.docEdit && !s.arch) return to(execAgent, "wording-execute");
+
+	// 5) An MCP lookup is a collector's job unless the dispatch edits or designs.
+	if (s.mcp && !(s.mutate || s.arch)) return to("investigator", "mcp-collect");
+
+	// 6) (Python rung 6, CHEAP_AGENTS, has no pi analog: it keys on an agent the CALLER chose,
+	//    and this classifier only runs when the caller named none. The set is empty there.)
+
+	// 7) Collection. A checkable output, read-only, no judgment: cheap at any breadth and any
+	//    number of files, because the return contract carries the anchors back. No `targets`
+	//    or `files` bound. The collector is investigator (read-only, no 3-file refusal).
+	if (s.verifiable && !s.depth && !s.mutate && s.words <= COLLECT_WORDS)
+		return to("investigator", "collect");
+
+	// 7b) pi-only divergence (2 of 4): a bounded mechanical edit goes to `editor`, whose own
+	//     frontmatter refuses 3+ FILE scope. The Claude hook has no analog: it cannot swap
+	//     the agent, only price it, so `fix the typo in parse_args` is sonnet there.
+	if (s.trivial && !s.breadth && s.files <= 2 && s.words <= CHEAP_WORDS)
+		return to("editor", "cheap-trivial");
+
+	// 8) Judgment at scale: unbounded explanation, several named FILES changed, an unbounded
+	//    non-mechanical change, or architecture work that is unbounded or briefed at length.
+	//    Mutating heavy work goes to deep-coder, read-only heavy work to planner.
 	if (
 		(s.depth && s.breadth) ||
 		(s.mutate && s.files >= 3) ||
 		(s.mutate && s.breadth && !s.trivial) ||
 		(s.arch && (s.breadth || s.words >= ARCH_WORDS))
 	) {
-		return s.mutate ? "deep-coder" : "planner";
+		return to(s.mutate ? "deep-coder" : "planner", "judgment");
 	}
 
-	// 4) An explicit planning/investigation/gathering ask keeps a READ-ONLY role even
-	//    when small (see INVESTIGATE), but it does not automatically buy the heavy tier.
-	//    `planner` is opus; `investigator` is the same kind of read-only role at cheap
-	//    (read/grep/find/bash, no edit/write) — so a bounded ask goes to `investigator`,
-	//    and only one at scale (unbounded, several named files, or a substantial brief)
-	//    is worth `planner`. Rung 5 states the same trade in the same direction; when
-	//    this rung sent every `explore the retry helper` / `figure out the flag name` /
-	//    `trace how X reaches Y` to `planner`, the two rungs answered one question two
-	//    ways, and this one was paying opus rates purely to withhold the edit tool.
-	//    `reviewer` stays reserved for a CORRECTNESS judgment (rung 1 already caught
-	//    those); a bounded ask that only wants facts or a plan, no verdict, is exactly
-	//    the budget `investigator` exists to save.
-	//
-	//    Read from taskText for the same reason every other signal is: a "Final line:"
-	//    style formatting demand is not a planning ask.
-	//
-	//    pi-only divergence (3 of 4): the Claude hook has no INVESTIGATE signal, because
-	//    there "plan X" and "implement X" cost the same to price wrong — there is no
-	//    toolset to withhold, and no cheap read-only role to send it to either.
-	if (INVESTIGATE.test(taskText(t))) {
-		return s.breadth || s.files >= 3 || s.words >= ARCH_WORDS ? "planner" : "investigator";
+	// 9) pi-only divergence (3 of 4): an explicit planning/investigation/gathering ask keeps a
+	//    READ-ONLY role even when small (see INVESTIGATE): `investigator` for a bounded ask,
+	//    `planner` only at scale. The Claude hook has no INVESTIGATE signal.
+	if (INVESTIGATE.test(t)) {
+		const atScale = s.breadth || s.files >= 3 || s.words >= ARCH_WORDS;
+		return to(atScale ? "planner" : "investigator", "investigate");
 	}
 
-	// 5) A brief that explicitly forbids mutation, and asks for nothing that survives
-	//    the read-only clauses, gets the read-only cheap agent. On pi the agent name
-	//    carries the TOOLSET, so defaulting "do not edit any host file, report only" to
-	//    `coder` hands edit+write to a dispatch that was told not to have them.
-	//    `investigator` is read-only and cheaper than `reviewer`; `planner` would also be
-	//    read-only but is heavy, and paying opus rates to withhold a tool is a bad trade
-	//    (rung 4 above now answers it the same way). This is a "report only" ask, not a
-	//    correctness verdict, so it is exactly `investigator`'s job, not `reviewer`'s.
-	//
-	//    `&& !s.mutate` is load-bearing: a brief can fence off one thing and still ask
-	//    for an edit — "the credential path must never change; add do_link support to
-	//    install.sh" is read-only AND mutating, and it needs the edit tool. signals()
-	//    already cut the forbidding clauses out before looking for the ask, so `mutate`
-	//    here means a mutation verb OUTSIDE every negation.
-	//
-	//    pi-only divergence (1 of 4): the Claude hook records read_only and tiers on
-	//    nothing, because an alias sets only a price.
-	if (s.readOnly && !s.mutate) return "investigator";
+	// 10) pi-only divergence (1 of 4): a brief that forbids mutation and asks for nothing that
+	//     survives the forbidding gets the read-only agent. `!mutate` is load-bearing: a brief
+	//     can fence off one thing and still ask for an edit, which needs the edit tool.
+	if (readOnlyAsk) return to("investigator", "read-only");
 
-	// 6) Everything ambiguous: the mid tier's general agent, which simply need not edit.
-	return "coder";
+	// 11) Everything ambiguous: the mid tier's general agent, which simply need not edit.
+	return to("coder", "default");
+}
+
+function classify(text: string): string {
+	return routeTask(text).agent;
 }
 
 /** Explain the deterministic classifier without retaining the task text. */
 function classifyWithEvidence(text: string): RouteEvidence {
-	const t = taskText(text || "");
-	const s = signals(t);
-	const agent = classify(t);
-	let rule: RouteEvidence["rule"] = "default";
-	if (s.review) rule = "review";
-	else if (s.verifiable && !s.depth && !s.mutate && s.targets <= 1 && s.words <= CHEAP_WORDS)
-		rule = "cheap-verifiable";
-	else if (s.trivial && !s.breadth && s.files <= 2 && s.words <= CHEAP_WORDS)
-		rule = "cheap-trivial";
-	else if (
-		(s.depth && s.breadth) ||
-		(s.mutate && s.files >= 3) ||
-		(s.mutate && s.breadth && !s.trivial) ||
-		(s.arch && (s.breadth || s.words >= ARCH_WORDS))
-	)
-		rule = "heavy";
-	else if (INVESTIGATE.test(t)) rule = "investigate";
-	else if (s.readOnly && !s.mutate) rule = "read-only";
-
+	const { agent, role, s } = routeTask(text);
+	const rule: RouteEvidence["rule"] = role;
 	const conflictingSignals = Number(s.mutate) + Number(s.readOnly) + Number(s.review) > 1;
 	const signalPoor =
 		rule === "default" &&

@@ -229,7 +229,7 @@ const pureBefore=JSON.stringify(pureInput);
 const pureDecision=mod.decideRoute(pureInput,new Map());
 chk(JSON.stringify(pureInput)===pureBefore,"route decision does not mutate caller input");
 chk(pureDecision.agent==="editor" && pureDecision.model==="breeze/claude-haiku-5-5","pure route decision contains the automatic agent and model");
-chk(pureDecision.routeEvidence?.rule==="cheap-trivial" && pureDecision.routeEvidence?.certainty==="high","route evidence explains the selected cheap rule");
+chk(pureDecision.routeEvidence?.rule==="wording-execute" && pureDecision.routeEvidence?.certainty==="high","route evidence explains the selected cheap rule");
 chk(!JSON.stringify(pureDecision.routeEvidence).includes("fix the typo"),"route evidence does not retain task text");
 const applied={...pureInput};
 mod.applyRouteDecision(applied,pureDecision);
@@ -319,11 +319,11 @@ chkIs(cls("explain the complex bit in parse_args"),"coder","complex is not a sco
 chkIs(cls("why does quota_read return None here"),"coder","short judgment ask is mid, not cheap");
 // ...and the reverse: a broad sweep whose output is mechanically checkable is still
 // cheap, because a wrong answer is detectable without judgment.
-chkIs(cls("find every caller of parse_args and report file:line"),"editor","broad but mechanical stays cheap");
+chkIs(cls("find every caller of parse_args and report file:line"),"investigator","broad but mechanical stays cheap (collector: read-only)");
 
 // Cheap bounds, one per bound: each is cheap EXCEPT for the single named guard.
 chkIs(cls("find the root cause of the stale quota number"),"coder","depth blocks cheap");
-chkIs(cls("list the callers in ccx.sh, common.sh and install.sh"),"coder","3 targets block cheap");
+chkIs(cls("list the callers in ccx.sh, common.sh and install.sh"),"investigator","3 targets no longer block collection (collect has no targets bound)");
 chkIs(cls("rename the helper across every template and script in the repo"),"deep-coder","breadth blocks a mechanical edit going cheap");
 
 // Candidate chains: deep roles fall back to a second vendor/route, lightweight roles
@@ -447,7 +447,7 @@ chkIs(cls(boiler),"coder","return-format boilerplate does not make a brief heavy
 // ...and the strip must cut the DEMAND, not the line. This is the regression the suite
 // caught: the canonical cheap sweep states its task on the same line as its file:line
 // demand, so dropping whole lines deleted the task and it paid mid tier.
-chkIs(cls("find every caller of parse_args across the tree and report file:line"),"editor","a same-line file:line demand does not eat the task");
+chkIs(cls("find every caller of parse_args across the tree and report file:line"),"investigator","a same-line file:line demand does not eat the task");
 // ...and the same rule must not empty the text either: a terse cheap dispatch is <= 4
 // real words once the demand is cut, so the residue rule dropped the whole line,
 // taskText() came back EMPTY, `verifiable` was lost and every one of these fell off the
@@ -455,7 +455,7 @@ chkIs(cls("find every caller of parse_args across the tree and report file:line"
 for(const p of ["list the callers - give path:line","grep for TODO; report path:line",
                 "where is main defined? path:line","find get_user (path:line please)",
                 "count the hooks - final line only"]) {
-  chkIs(cls(p),"editor","stripping must never empty a terse cheap dispatch: "+p);
+  chkIs(cls(p),"investigator","stripping must never empty a terse cheap dispatch: "+p);
 }
 
 // 3) MUTATE read without negation inverted exactly the clearest briefs: a read-only
@@ -615,7 +615,7 @@ const summary=metrics.summarizePipelineMetrics(metrics.readPipelineMetrics({days
 chk(summary.records===1 && summary.runs===1,"metrics query reads JSONL record and run id");
 chk(summary.fallbackAttempts===1 && summary.totalCost===0.5,"metrics summary aggregates fallback and cost");
 chk(summary.totalCacheReadTokens===30 && summary.totalCacheWriteTokens===40,"metrics summary aggregates cache tokens");
-chk(summary.byRouteRule["cheap-trivial"]===1 && summary.byRouteCertainty.high===1,"metrics summary aggregates route evidence");
+chk(summary.byRouteRule["wording-execute"]===1 && summary.byRouteCertainty.high===1,"metrics summary aggregates route evidence");
 metrics.appendPipelineMetric({...metric,at:Date.now()-3*24*60*60*1000});
 chk(metrics.prunePipelineMetrics({retentionDays:1})===1,"metrics prune removes expired records");
 chk(metrics.readPipelineMetrics({days:1,limit:10}).length===1,"metrics prune preserves current records");
