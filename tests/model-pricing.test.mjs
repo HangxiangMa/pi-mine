@@ -40,6 +40,8 @@ near(
 // Opus publishes no break, so a 300K prompt stays on the flat rate.
 near(estimateRequestCost(OPUS, { input: 300_000 }), 1.2 + 0.00025, "opus has no break (plus the gateway per-request fee)");
 near(estimateRequestCost(OPUS, { cacheWrite: 20_000 }), (5.5 * 20_000) / 1e6 + 0.00025, "gateway opus cache write is list $5/M + $0.50/M");
+// Sonnet 5.5 cache hits are 0.05x base input, so $0.10/M (official pricing page).
+near(estimateRequestCost("anthropic/claude-sonnet-5-5", { cacheRead: 1_000_000 }), 0.1, "sonnet 5.5 cache read is $0.10/M");
 assert.equal(estimateRequestCost("no-such-model", { input: 1 }), undefined, "unknown model is undefined");
 
 // The break is per request. A turn-by-turn sum must differ from the accumulated total,

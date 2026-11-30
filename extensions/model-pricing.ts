@@ -30,7 +30,8 @@ const PRICES: Record<string, ModelPricing> = {
 	"gpt-5.6-terra": { input: 2.5, output: 15, cacheRead: 0.25, cacheWrite: 3.125 },
 	// Official Anthropic 5.5 list prices (https://www.anthropic.com/claude-*-5-5).
 	"claude-opus-5-5": { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
-	"claude-sonnet-5-5": { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 },
+	// Sonnet 5.5 cache hits are 0.05x the base input price, so $0.10/M (not 0.1x = $0.20).
+	"claude-sonnet-5-5": { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
 	"claude-haiku-5-5": {
 		input: 0.1,
 		output: 0.5,
