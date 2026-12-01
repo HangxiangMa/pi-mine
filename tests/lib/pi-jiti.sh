@@ -18,7 +18,7 @@
 #      candidate list never matched -- which made every pi-mine suite skip.
 
 locate_pi_jiti() {
-  local pi_bin cli pkgname cand jiti="" ver rel
+  local pi_bin cli pkgname cand jiti="" ver="" rel
   pkgname="@earendil-works/pi-coding-agent"
 
   pi_bin="$(command -v pi || true)"
