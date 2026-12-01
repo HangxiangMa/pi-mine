@@ -11,7 +11,9 @@ locate_pi_jiti || exit 1
 
 node - "$PI_JITI" "$here/../extensions/bg-shell/policy.ts" "$here/../../pi-background-tasks/src/core/common.ts" "$here/../extensions/bg-shell/index.ts" <<'NODE'
 const assert = require("node:assert/strict");
-const jiti = require(process.argv[2])(process.cwd(), { interopDefault: true });
+// pi-background-tasks has no node_modules of its own, so pin pi's packages to the located install.
+const alias = { "@earendil-works/pi-coding-agent": process.env.PI_CODING_AGENT_PKG, "@earendil-works/pi-tui": process.env.PI_TUI };
+const jiti = require(process.argv[2])(process.cwd(), { interopDefault: true, alias });
 const policy = jiti(process.argv[3]);
 const common = jiti(process.argv[4]);
 

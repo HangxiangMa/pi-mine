@@ -75,6 +75,16 @@ locate_pi_jiti() {
     pkg="$agent_dir/install/releases/$ver/node_modules/$pkgname"
   fi
 
+  # Without a managed install the package is the one jiti is nested under (the global
+  # layout: <pkg>/node_modules/jiti). Leaving it empty made the router shim fail to load.
+  if [[ -z "$pkg" ]]; then
+    local derived
+    derived="$(cd "$(dirname "$jiti")/.." 2>/dev/null && pwd)"
+    if [[ "$(basename "$derived")" == "pi-coding-agent" && -f "$derived/package.json" ]]; then
+      pkg="$derived"
+    fi
+  fi
+
   PI_JITI="$jiti"
   PI_TUI="$tui"
   PI_CODING_AGENT_PKG="$pkg"
