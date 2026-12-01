@@ -38,14 +38,16 @@ const PRICES: Record<string, ModelPricing> = {
 	"claude-4-5-haiku:thinking": { input: 1.1, output: 5.5, cacheRead: 1.1, cacheWrite: 1.375 },
 	"claude-4-5-sonnet": { input: 2.52, output: 12.6, cacheRead: 0.252, cacheWrite: 3.15 },
 	"claude-4-6-opus": { input: 4.2, output: 21, cacheRead: 0.42, cacheWrite: 5.25 },
-	"claude-4-6-opus:1M": { input: 30, output: 112.5, cacheRead: 3, cacheWrite: 37.5 },
+	// Claude 4.6+ bills the 1M window at the standard rate (official pricing page), so the :1M
+	// alias carries the same price as the 200K model.
+	"claude-4-6-opus:1M": { input: 4.2, output: 21, cacheRead: 0.42, cacheWrite: 5.25 },
 	"claude-4-6-sonnet": { input: 2.52, output: 12.6, cacheRead: 0.252, cacheWrite: 3.15 },
-	"claude-4-6-sonnet:1M": { input: 6.6, output: 24.75, cacheRead: 0.66, cacheWrite: 8.25 },
+	"claude-4-6-sonnet:1M": { input: 2.52, output: 12.6, cacheRead: 0.252, cacheWrite: 3.15 },
 	"claude-4-7-opus": { input: 4.2, output: 21, cacheRead: 0.42, cacheWrite: 5.25 },
 	"claude-4-8-opus": { input: 4.2, output: 21, cacheRead: 0.42, cacheWrite: 5.25 },
 	"claude-5-opus": { input: 4.2, output: 21, cacheRead: 0.42, cacheWrite: 5.25 },
 	"claude-5-sonnet": { input: 1.68, output: 8.4, cacheRead: 0.168, cacheWrite: 2.1 },
-	"claude-5-5-sonnet": { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 },
+	"claude-5-5-sonnet": { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
 	"deepseek-v4-flash": { input: 0.19, output: 0.51, cacheRead: 0.028 },
 	"kimi-k2.7-code": { input: 0.95, output: 4, cacheRead: 0.19 },
 	"gemini-2.5-pro": { input: 1.25, output: 10, cacheRead: 0.125 },
@@ -72,20 +74,24 @@ function modelId(modelRef: string): string {
  */
 const ROUTE_PRICES: Record<string, ModelPricing> = {
 	// The gateway bills these at its own rate, not the QGenie rate the ALIASES map to.
-	"breeze/claude-opus-5": { input: 5, output: 25 },
-	"breeze/claude-sonnet-5": { input: 2, output: 10 },
+	"breeze/claude-opus-5": { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 },
+	"breeze/claude-sonnet-5": { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 },
+	// Claude 4.6+ on the 1M window bills at the standard rate, so the gateway 1M route matches.
+	"breeze-1m/claude-opus-5": { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 },
+	"breeze-1m/claude-sonnet-5": { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 },
 };
 
 /**
- * A `-1m` provider is the long-context route of the same model. Its price is higher than
- * the standard one (e.g. Gemini 2.5 Pro 1M is $2.5/$15 vs $1.25/$10). The bundled table
- * holds only standard prices, so a 1M route must stay unpriced rather than inherit the
- * standard rate and be undercharged.
+ * A `-1m` provider is the long-context route of the same model. Claude 4.6+ bills the 1M
+ * window at the standard rate (official pricing page), so those routes use the standard
+ * price. Other vendors publish a higher long-context price (e.g. Gemini 2.5 Pro 1M is
+ * $2.5/$15 vs $1.25/$10) that the table does not hold, so those routes stay unpriced rather
+ * than inherit the standard rate and be undercharged.
  */
 function isLongContextRoute(modelRef: string): boolean {
 	const slash = modelRef.indexOf("/");
 	const provider = slash > 0 ? modelRef.slice(0, slash) : "";
-	return /-1m$/i.test(provider);
+	return /-1m$/i.test(provider) && !/claude-/i.test(modelRef);
 }
 
 /**

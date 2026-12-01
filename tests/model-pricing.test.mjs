@@ -45,7 +45,11 @@ near(estimateModelCost("qgenie-gemini/vertexai::gemini-3.5-flash", { input: 1_00
 // A -1m route is the long-context price, which the table does not hold. It must stay
 // unpriced rather than inherit the standard rate: Gemini 1M is $2.5 input, not $1.5.
 assert.equal(estimateModelCost("qgenie-gemini-1m/vertexai::gemini-3.5-flash", { input: 1_000_000 }), undefined, "1M route is not undercharged at the standard rate");
-assert.equal(estimateModelCost("breeze-1m/claude-haiku-5-5", { input: 1_000_000 }), undefined, "breeze 1M haiku is not undercharged at the official rate");
+// Claude 4.6+ 1M routes bill the standard rate, except Haiku 5.5, whose prompt over 100K takes the over-rate.
+near(estimateRequestCost("breeze-1m/claude-haiku-5-5", { input: 1_000_000 }), 0.5, "breeze 1M haiku over 100K takes the over-rate");
+near(estimateModelCost("breeze-1m/claude-opus-5-5", { input: 1_000_000 }), 4, "breeze 1M opus 5.5 is the standard rate");
+near(estimateModelCost("breeze-1m/claude-sonnet-5", { input: 1_000_000 }), 2, "breeze 1M sonnet 5 is the standard rate");
+near(estimateModelCost("qgenie-1m/anthropic::claude-4-6-opus:1M", { input: 1_000_000 }), 4.2, "qgenie 1M opus 4.6 is the standard rate");
 // Real gaps stay unpriced; no rate is invented for a model the table does not know.
 assert.equal(estimateModelCost("qgenie-openai/gpt-6-astra", { input: 1_000_000 }), undefined, "gpt-6-astra has no price on record");
 assert.equal(estimateModelCost("qgenie/anthropic::claude-5-5-haiku", { input: 1_000_000 }), undefined, "claude-5-5-haiku has no price on record");
